@@ -207,6 +207,9 @@ irm https://raw.githubusercontent.com/wrong-nebula/sculta/main/scripts/install.p
 
 Or download the archive yourself from [Releases](https://github.com/wrong-nebula/sculta/releases/latest): `sculta-linux-{x86_64,aarch64}-musl.tar.gz`, `sculta-macos-{aarch64,x86_64}.tar.gz`, `sculta-windows-x86_64.zip` (plus matching `sculta-server-*` archives).
 
+> [!WARNING]
+> **Official downloads only:** Sculta is distributed **exclusively** via [GitHub Releases (`wrong-nebula/sculta`)](https://github.com/wrong-nebula/sculta/releases), [`sculta-3d` on npm](https://www.npmjs.com/package/sculta-3d), and building from this repository. Unofficial third-party download sites (such as `sculta.cc`) are **not affiliated** with Sculta — do not run executables from them. Always verify archive SHA-256 checksums against GitHub Releases. See [`SECURITY.md`](SECURITY.md) for security reporting and verification details.
+
 ---
 
 ## Where Sculta Runs (Edge, Cloud, Agent VMs & Air-Gapped Sandboxes)
