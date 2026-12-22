@@ -363,13 +363,28 @@ async function exportSinglePath(session, p, { part, isScene, size, view, mode = 
   ];
 }
 
+function formatOmittedList(omitted, totalOmitted) {
+  if (!Array.isArray(omitted) || omitted.length === 0) return "";
+  if (totalOmitted > omitted.length) {
+    return `${omitted.join(", ")}, ... (+${totalOmitted - omitted.length} more)`;
+  }
+  return omitted.join(", ");
+}
+
 function multiPartSingleExportNote(session, part, isScene) {
   if (isScene || part) return null;
   const sync = session.syncStatus();
   const count = Number(sync.parts ?? 0);
-  if (count <= 1) return null;
-  const last = sync.last_part || "last";
-  return `NOTE: exported last part '${last}' only (parts=${count}); pass scene=true for all parts`;
+  const insts = Number(sync.instances ?? 0);
+  const last = sync.last_part;
+  const totalOmitted = Number(sync.omitted_count ?? (last ? Math.max(0, count - 1) + insts : 0));
+  if (!last || totalOmitted <= 0) return null;
+  const omittedStr = formatOmittedList(sync.omitted_parts, totalOmitted);
+  const suffix = omittedStr ? ` [omitted: ${omittedStr}]` : "";
+  if (insts === 0) {
+    return `NOTE: exported last part '${last}' only (parts=${count}); pass scene=true for all parts${suffix}`;
+  }
+  return `NOTE: exported last part '${last}' only (parts=${count}, instances=${insts}); pass scene=true for all parts${suffix}`;
 }
 
 function consumedHelperExportNote(session, isScene) {

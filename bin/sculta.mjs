@@ -285,11 +285,19 @@ async function main() {
     }
 
     const partCount = Object.keys(obs.parts ?? {}).length;
+    const sync = session.syncStatus();
     const instMatch = /\binsts=(\d+)/.exec(obs.text ?? "");
-    const totalObjs = partCount + (instMatch ? Number.parseInt(instMatch[1], 10) : 0);
+    const instCount = Number(sync.instances ?? (instMatch ? Number.parseInt(instMatch[1], 10) : 0));
+    const totalObjs = partCount + instCount;
     const wroteAny = outPaths.length > 0 || Boolean(renderPath || drawPath);
-    if (!exportScene && wroteAny && totalObjs > 1) {
-      const note = `scene has ${totalObjs} objects, but exported/rendered only the last part because --scene was not set. Pass --scene to export/render all ${totalObjs} objects together.`;
+    if (!exportScene && wroteAny && partCount > 0 && totalObjs > 1) {
+      const last = sync.last_part || "last";
+      const omitted = Array.isArray(sync.omitted_parts) ? sync.omitted_parts : [];
+      const omittedCount = Number(sync.omitted_count ?? totalObjs - 1);
+      const omittedNote = omitted.length > 0
+        ? ` (omitted: ${omittedCount > omitted.length ? `${omitted.join(", ")}, ... (+${omittedCount - omitted.length} more)` : omitted.join(", ")})`
+        : "";
+      const note = `scene has ${totalObjs} objects, but exported/rendered only the last part ('${last}') because --scene was not set${omittedNote}. Pass --scene to export/render all ${totalObjs} objects together.`;
       process.stderr.write(`NOTE: ${note}\n`);
       // A caller that reads only the JSON on stdout must see it too.
       if (asJson) (obs.warnings ??= []).push(note);

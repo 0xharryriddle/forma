@@ -766,6 +766,28 @@ impl Scene {
         Ok((key.as_str(), entry.features()))
     }
 
+    /// Return geometric features for a named part or lightweight instance node (e.g. `"s_0"`),
+    /// or the latest named part if `None` (#809).
+    pub fn features_owned(&self, part: Option<&str>) -> Result<(String, MeshFeatures), SceneError> {
+        if let Some(name) = part.filter(|s| !s.is_empty()) {
+            if let Some((key, entry)) = self.parts.get_key_value(name) {
+                return Ok((key.clone(), entry.features().clone()));
+            }
+            if let Some(mesh) = self.resolve_instance_mesh(name) {
+                return Ok((
+                    name.to_string(),
+                    crate::features::extract_features(&mesh),
+                ));
+            }
+            return Err(SceneError::UnknownPart(
+                name.to_string(),
+                self.part_list_str(),
+            ));
+        }
+        let (key, feats) = self.features(None)?;
+        Ok((key.to_string(), feats.clone()))
+    }
+
     pub fn render_preview(
         &self,
         path: &Path,
@@ -994,15 +1016,25 @@ impl Scene {
         GlbOptions::new(yup, self.unit).with_settings(self.export_settings)
     }
 
-    /// Export the selected or last modified part as GLB, preserving its name.
-    /// A scene with only instances is exported as a merged mesh.
+    /// Export the selected named part, lightweight instance node (e.g. `"s_0"`), or last modified
+    /// part as GLB, preserving its name. A scene with only instances is exported as a merged mesh.
     pub fn export_part_glb_bytes(&self, part: Option<&str>) -> Result<Vec<u8>, SceneError> {
         self.require_unperturbed_session()?;
         if let Some(name) = part.or_else(|| self.last_part_name()) {
-            let mesh = self.get_part(name)?;
-            return write_glb_bytes_opts_named(mesh, &self.glb_options(true), name)
-                .and_then(|bytes| self.mark_approximate_glb(bytes))
-                .map_err(SceneError::OpFailed);
+            if let Some(entry) = self.parts.get(name) {
+                return write_glb_bytes_opts_named(&entry.mesh, &self.glb_options(true), name)
+                    .and_then(|bytes| self.mark_approximate_glb(bytes))
+                    .map_err(SceneError::OpFailed);
+            }
+            if let Some(mesh) = self.resolve_instance_mesh(name) {
+                return write_glb_bytes_opts_named(&mesh, &self.glb_options(true), name)
+                    .and_then(|bytes| self.mark_approximate_glb(bytes))
+                    .map_err(SceneError::OpFailed);
+            }
+            return Err(SceneError::UnknownPart(
+                name.to_string(),
+                self.part_list_str(),
+            ));
         }
         let mesh = self.merged_scene_mesh()?;
         self.export_mesh_bytes(&mesh, "glb")
@@ -1352,11 +1384,65 @@ impl Scene {
     }
 
     fn part_list_str(&self) -> String {
-        if self.parts.is_empty() {
-            "none".into()
-        } else {
-            self.part_names().join(", ")
+        if !self.parts.is_empty() {
+            return self.part_names().join(", ");
         }
+        let total_inst = self.total_instance_count();
+        if total_inst == 0 {
+            return "none".into();
+        }
+        const MAX_SHOWN: usize = 8;
+        let mut names: Vec<&str> = Vec::with_capacity(total_inst.min(MAX_SHOWN));
+        'outer: for members in self.instances.values() {
+            for inst in members {
+                if names.len() >= MAX_SHOWN {
+                    break 'outer;
+                }
+                names.push(inst.name.as_str());
+            }
+        }
+        if total_inst > names.len() {
+            format!("none; instances: {}, ... ({total_inst} total)", names.join(", "))
+        } else {
+            format!("none; instances: {}", names.join(", "))
+        }
+    }
+
+    /// Resolve a single lightweight instance by its exported/lint node name (e.g. `"s_0"`),
+    /// returning its world-space transformed `PolyMesh` (#809).
+    pub fn resolve_instance_mesh(&self, name: &str) -> Option<PolyMesh> {
+        let set = self.instance_set_with_node(name)?;
+        let members = self.instances.get(set)?;
+        let inst = members.iter().find(|m| m.name == name)?;
+        Some(inst.trs.transform_mesh(&inst.mesh))
+    }
+
+    /// When an implicit export (`part == None && !scene`) keeps only `last_part_name()` and drops
+    /// other visible named parts or lightweight instances, returns
+    /// `Some((exported_part, omitted_sample, total_omitted))`.
+    /// Returns `None` for single-object scenes and instance-only scenes (#808).
+    pub fn implicit_single_export_omitted(&self) -> Option<(&str, Vec<String>, usize)> {
+        let last = self.last_part_name()?;
+        const MAX_NAMES: usize = 6;
+        let mut omitted: Vec<String> = Vec::new();
+        let mut total_omitted = 0usize;
+        for name in self.parts.keys() {
+            if name != last {
+                total_omitted += 1;
+                if omitted.len() < MAX_NAMES {
+                    omitted.push(name.clone());
+                }
+            }
+        }
+        for members in self.instances.values() {
+            for inst in members {
+                total_omitted += 1;
+                if omitted.len() < MAX_NAMES {
+                    omitted.push(inst.name.clone());
+                }
+            }
+        }
+        (total_omitted > 0).then_some((last, omitted, total_omitted))
     }
 
     pub fn get_part(&self, name: &str) -> Result<&Arc<PolyMesh>, SceneError> {
@@ -1372,6 +1458,20 @@ impl Scene {
             .get(name)
             .map(|entry| &entry.inv)
             .ok_or_else(|| SceneError::UnknownPart(name.to_string(), self.part_list_str()))
+    }
+
+    /// Return `MeshInvariants` for a named part or lightweight instance node (`"s_0"`, #809).
+    pub fn get_invariants_or_instance(&self, name: &str) -> Result<MeshInvariants, SceneError> {
+        if let Some(entry) = self.parts.get(name) {
+            return Ok(entry.inv.clone());
+        }
+        if let Some(mesh) = self.resolve_instance_mesh(name) {
+            return Ok(MeshInvariants::compute(&mesh));
+        }
+        Err(SceneError::UnknownPart(
+            name.to_string(),
+            self.part_list_str(),
+        ))
     }
 
     /// Snapshot cached `MeshInvariants` for all named parts without recomputing.
@@ -1619,6 +1719,15 @@ impl Scene {
                     inv.signed_volume,
                     inv.compactness(),
                     crate::invariants::MIN_COMPACTNESS
+                ),
+            });
+        }
+        if inv.components > 1 && crate::boolean::has_inverted_outer_shell(mesh) {
+            return Err(SceneError::InvariantViolation {
+                part: name.to_string(),
+                reason: format!(
+                    "inverted (inside-out) outer shell in multi-shell {kind_label} ({} components); split shells or ensure outward winding",
+                    inv.components
                 ),
             });
         }
@@ -2502,11 +2611,18 @@ impl Scene {
         out.ok_or(SceneError::EmptyScene)
     }
 
-    /// Return the requested part, or the last modified part (avoiding exporting leaked temp operands).
+    /// Return the requested named part or lightweight instance node (`"s_0"`), or the last
+    /// modified part (avoiding exporting leaked temp operands).
     pub fn merged_mesh(&self, part_opt: Option<&str>) -> Result<PolyMesh, SceneError> {
         self.require_unperturbed_session()?;
         if let Some(p) = part_opt {
-            return Ok((**self.get_part(p)?).clone());
+            if let Some(entry) = self.parts.get(p) {
+                return Ok((*entry.mesh).clone());
+            }
+            if let Some(mesh) = self.resolve_instance_mesh(p) {
+                return Ok(mesh);
+            }
+            return Err(SceneError::UnknownPart(p.to_string(), self.part_list_str()));
         }
         if let Some(entry) = self.last_part_name().and_then(|last| self.parts.get(last)) {
             return Ok((*entry.mesh).clone());
@@ -2521,10 +2637,16 @@ impl Scene {
     ) -> Result<MeshInvariants, SceneError> {
         self.require_unperturbed_session()?;
         if let Some(p) = part_opt.or_else(|| self.last_part_name()) {
-            let entry = self
-                .parts
-                .get(p)
-                .ok_or_else(|| SceneError::UnknownPart(p.to_string(), self.part_list_str()))?;
+            let resolved_inst;
+            let (mesh_ref, inv): (&PolyMesh, MeshInvariants) = if let Some(entry) = self.parts.get(p) {
+                (&entry.mesh, entry.inv.clone())
+            } else if let Some(inst_mesh) = self.resolve_instance_mesh(p) {
+                let inv = MeshInvariants::compute(&inst_mesh);
+                resolved_inst = inst_mesh;
+                (&resolved_inst, inv)
+            } else {
+                return Err(SceneError::UnknownPart(p.to_string(), self.part_list_str()));
+            };
             if path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"))
@@ -2541,10 +2663,10 @@ impl Scene {
                 std::fs::write(path, bytes)
                     .map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))?;
             } else {
-                export_mesh_with_options_named(&entry.mesh, path, &self.glb_options(true), p)
+                export_mesh_with_options_named(mesh_ref, path, &self.glb_options(true), p)
                     .map_err(SceneError::OpFailed)?;
             }
-            return Ok(entry.inv.clone());
+            return Ok(inv);
         }
         let mesh = self.merged_scene_mesh()?;
         export_mesh_with_options(&mesh, path, &self.glb_options(true))
@@ -2790,13 +2912,20 @@ impl Scene {
         }
     }
 
-    /// Return a compact invariant & tag report for a single named part (on-demand drill-down).
+    /// Return a compact invariant & tag report for a single named part or lightweight instance
+    /// node (`"s_0"`, #809) for on-demand drill-down.
     pub fn observe_part(&self, name: &str) -> Result<String, SceneError> {
-        let entry = self
-            .parts
-            .get(name)
-            .ok_or_else(|| SceneError::UnknownPart(name.to_string(), self.part_list_str()))?;
-        let mut lines = vec![entry.inv.summary_line(name)];
+        let summary = if let Some(entry) = self.parts.get(name) {
+            entry.inv.summary_line(name)
+        } else if let Some(mesh) = self.resolve_instance_mesh(name) {
+            MeshInvariants::compute(&mesh).summary_line(name)
+        } else {
+            return Err(SceneError::UnknownPart(
+                name.to_string(),
+                self.part_list_str(),
+            ));
+        };
+        let mut lines = vec![summary];
         if self.unit != Unit::default() {
             lines.push(format!("unit={}", self.unit));
         }

@@ -1944,3 +1944,135 @@ fn issue_825_importers_share_single_imported_tag_allocation() {
         mesh.faces[1].tags[0].as_str().as_ptr()
     );
 }
+
+#[test]
+fn issue_819_strict_rejects_inverted_outer_shell_but_allows_cavities() {
+    use sculta_core::boolean::{boolean_op, has_inverted_outer_shell, BoolOp};
+    use sculta_core::primitives::make_box;
+
+    // 1. Two disjoint boxes where the second outer shell is inverted (net volume stays > 0).
+    let mut big = make_box(4.0, 4.0, 4.0, 1);
+    let mut small = make_box(1.0, 1.0, 1.0, 2);
+    small.translate(Vec3::new(6.0, 0.0, 0.0));
+    for f in &mut small.faces {
+        f.verts.reverse();
+    }
+    big.append_mesh(&small);
+    assert!(big.signed_volume() > 0.0);
+    assert!(
+        has_inverted_outer_shell(&big),
+        "disjoint inverted shell must be flagged"
+    );
+
+    let mut scene = Scene::new();
+    scene.strict_manifold = true;
+    let err = scene
+        .set_part("bad", big)
+        .expect_err("strict mode must reject inverted outer shell")
+        .to_string();
+    assert!(err.contains("inside-out"), "{err}");
+
+    // 2. Legitimate internal cavity (negative-volume shell enclosed inside positive shell) is allowed.
+    let outer = make_box(4.0, 4.0, 4.0, 1);
+    let inner = make_box(2.0, 2.0, 2.0, 2);
+    let hollow = boolean_op(&outer, &inner, BoolOp::Difference, None, 3).expect("hollow box");
+    assert!(
+        !has_inverted_outer_shell(&hollow),
+        "enclosed cavity must not be mistaken for an inverted outer shell"
+    );
+    scene
+        .set_part("hollow", hollow)
+        .expect("strict mode accepts enclosed cavity");
+}
+
+#[test]
+fn issue_799_inset_merges_coplanar_regions_on_boolean_and_bisected_faces() {
+    use sculta_core::boolean::{boolean_op, BoolOp};
+    use sculta_core::ops::inset_faces;
+    use sculta_core::primitives::{make_box, make_cylinder};
+    use sculta_core::remesh::bisect_mesh;
+    use sculta_core::selector::FaceSelector;
+
+    // 1. Box with through-hole: top face is boolean-triangulated into 36 triangles around the bore.
+    let base = boolean_op(
+        &make_box(2.0, 2.0, 1.0, 1),
+        &make_cylinder(0.3, 2.0, 32, 2),
+        BoolOp::Difference,
+        None,
+        3,
+    )
+    .expect("box cut cyl");
+    let top_sel = FaceSelector::parse_simple("top").unwrap();
+    assert_eq!(top_sel.select(&base).len(), 36);
+
+    for (amount, depth, expected_vol) in [
+        (0.05, -0.05, 3.545),
+        (0.005, -0.05, 3.534),
+        (0.05, 0.0, 3.719),
+    ] {
+        let res = inset_faces(&base, &top_sel, amount, depth, 4).expect("merged inset");
+        let inv = MeshInvariants::compute(&res);
+        assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0);
+        assert_eq!(inv.genus, 1);
+        assert!(
+            (inv.volume - expected_vol).abs() < 0.01,
+            "amount={amount} depth={depth}: got vol={}",
+            inv.volume
+        );
+        let rim_count = res
+            .faces
+            .iter()
+            .filter(|f| f.tags.iter().any(|t| t == "rim"))
+            .count();
+        assert_eq!(
+            rim_count, 36,
+            "merged outer square (4) + 32-gon bore (32) = 36 rim faces, not 36*3=108 per-triangle rims"
+        );
+    }
+
+    // Oversized inset that makes the hole border hit the outer border must fail cleanly.
+    let err = inset_faces(&base, &top_sel, 0.9, -0.05, 4).unwrap_err();
+    assert!(err.contains("offset hole reaches outer border"), "{err}");
+
+    // 2. Bisected box: top face is split into multiple coplanar triangles.
+    let half = bisect_mesh(
+        &make_box(2.0, 2.0, 1.0, 1),
+        Vec3::new(1.0, 0.0, 0.0),
+        0.0,
+        false,
+        2,
+    )
+    .expect("bisect");
+    assert!(top_sel.select(&half).len() > 1, "bisect splits top face");
+    let half_inset = inset_faces(&half, &top_sel, 0.05, -0.05, 3).expect("bisected inset");
+    let inv = MeshInvariants::compute(&half_inset);
+    assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0);
+    assert!((inv.volume - 1.907).abs() < 0.01, "got vol={}", inv.volume);
+    let rim_count = half_inset
+        .faces
+        .iter()
+        .filter(|f| f.tags.iter().any(|t| t == "rim"))
+        .count();
+    let inner_count = half_inset
+        .faces
+        .iter()
+        .filter(|f| f.tags.iter().any(|t| t == "inner"))
+        .count();
+    assert_eq!(rim_count, 4);
+    assert_eq!(inner_count, 1);
+
+    // 3. Concave L-shaped boolean-triangulated top face.
+    let mut notch = make_box(1.0, 1.0, 2.0, 2);
+    notch.translate(Vec3::new(0.5, 0.5, 0.0));
+    let l_plate = boolean_op(&make_box(2.0, 2.0, 1.0, 1), &notch, BoolOp::Difference, None, 3)
+        .expect("L-plate");
+    let l_inset = inset_faces(&l_plate, &top_sel, 0.05, -0.05, 4).expect("concave L inset");
+    let l_inv = MeshInvariants::compute(&l_inset);
+    assert!(l_inv.watertight && l_inv.non_manifold_edges == 0 && l_inv.boundary_edges == 0);
+    let l_rims = l_inset
+        .faces
+        .iter()
+        .filter(|f| f.tags.iter().any(|t| t == "rim"))
+        .count();
+    assert_eq!(l_rims, 6);
+}

@@ -51,6 +51,31 @@ section(flange, 0.0)
     const bytes = await exportMesh(flangeCode, fmt, { strict: true });
     assert.ok(bytes instanceof Uint8Array && bytes.length > 100, `export ${fmt} non-empty`);
   }
+  // #808: implicit single-part export warns when other parts are omitted, and completeScene throws.
+  {
+    const twoParts = "a = box(1,1,1)\nb = box(1,1,1, at=(3,0,0))\n";
+    const warns = [];
+    const origWarn = console.warn;
+    console.warn = (...a) => warns.push(a.join(" "));
+    try {
+      await exportMesh(twoParts, "glb", { strict: true });
+      assert.equal(warns.length, 1, `expected 1 warning, got: ${warns}`);
+      assert.match(warns[0], /only the last part 'b'/);
+      assert.match(warns[0], /scene: true/);
+
+      warns.length = 0;
+      await exportMesh(twoParts, "glb", { strict: true, scene: true });
+      await exportMesh(twoParts, "glb", { strict: true, part: "a" });
+      assert.equal(warns.length, 0, `expected no warnings for explicit scene/part, got: ${warns}`);
+
+      await assert.rejects(
+        () => exportMesh(twoParts, "glb", { strict: true, completeScene: true }),
+        /only the last part 'b'/
+      );
+    } finally {
+      console.warn = origWarn;
+    }
+  }
   const weldedPlate = "p=box(2,2,0.4) | subsurf(4,crease=true) | cut(cyl(0.3,1,segs=32))";
   const welded = await evalPipe(weldedPlate, { strict: true });
   const weldedInv = welded.parts.p;

@@ -378,12 +378,18 @@ pub extern "C" fn sculta_session_sync_status(id: u32) -> u32 {
         let Some(scene) = s.sessions.get(&id) else {
             return s.set_err(format!("invalid session id {id}"));
         };
+        let (_, omitted_parts, omitted_count) = scene
+            .implicit_single_export_omitted()
+            .unwrap_or(("", Vec::new(), 0));
         let payload = json!({
             "rev": scene.revision(),
             "stale_render": scene.is_stale_since_render(),
             "stale_export": scene.is_stale_since_export(),
             "parts": scene.part_names().len(),
+            "instances": scene.total_instance_count(),
             "last_part": scene.last_part_name(),
+            "omitted_parts": omitted_parts,
+            "omitted_count": omitted_count,
             "text": scene.sync_status(false).unwrap_or_default(),
             "consumed_helpers": scene.consumed_helper_names(),
         })
@@ -960,9 +966,9 @@ pub unsafe extern "C" fn sculta_session_features(
         let Some(scene) = s.sessions.get(&id) else {
             return s.set_err(format!("invalid session id {id}"));
         };
-        match scene.features(part_opt.as_deref()) {
+        match scene.features_owned(part_opt.as_deref()) {
             Ok((name, feats)) => {
-                let text = feats.summary(name, scene.unit);
+                let text = feats.summary(&name, scene.unit);
                 let payload = json!({
                     "part": name,
                     "unit": scene.unit.symbol(),
