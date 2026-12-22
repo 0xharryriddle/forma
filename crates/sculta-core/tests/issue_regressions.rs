@@ -1854,3 +1854,93 @@ fn issue_474_unsupported_scene_exports_name_the_supported_route() {
         assert!(!bytes.is_empty(), "{ext}");
     }
 }
+
+#[test]
+fn issue_795_scale_invariant_selectors_and_uppercase_coord_axes() {
+    use sculta_core::boolean::{boolean_op, BoolOp};
+    use sculta_core::math::Vec3;
+    use sculta_core::primitives::make_box;
+    use sculta_core::selector::{EdgeSelector, FaceSelector};
+
+    // 1. Sub-mm box in metres: max_z must select only the top face (1 quad), same as mm.
+    let box_m = make_box(0.01, 0.01, 0.001, 1);
+    let box_mm = make_box(10.0, 10.0, 1.0, 1);
+    assert_eq!(FaceSelector::MaxZ.select(&box_m).len(), 1);
+    assert_eq!(FaceSelector::MaxZ.select(&box_mm).len(), 1);
+    assert_eq!(FaceSelector::MinZ.select(&box_m).len(), 1);
+
+    // 2. Stepped L-solid with 0.25 mm ledge below top (2.25 mm total): top_rim must NOT sweep
+    //    the lower ledge in metres, matching millimetres edge-for-edge.
+    let mut base_mm = make_box(10.0, 10.0, 2.0, 1);
+    base_mm.translate(Vec3::new(0.0, 0.0, 1.0));
+    let mut step_mm = make_box(5.0, 10.0, 0.5, 2);
+    step_mm.translate(Vec3::new(2.5, 0.0, 2.0));
+    let stepped_mm = boolean_op(&base_mm, &step_mm, BoolOp::Union, None, 3).unwrap();
+
+    let mut base_m = make_box(0.01, 0.01, 0.002, 1);
+    base_m.translate(Vec3::new(0.0, 0.0, 0.001));
+    let mut step_m = make_box(0.005, 0.01, 0.0005, 2);
+    step_m.translate(Vec3::new(0.0025, 0.0, 0.002));
+    let stepped_m = boolean_op(&base_m, &step_m, BoolOp::Union, None, 3).unwrap();
+
+    let top_mm = EdgeSelector::TopRim.select(&stepped_mm);
+    let top_m = EdgeSelector::TopRim.select(&stepped_m);
+    assert_eq!(top_m.len(), top_mm.len(), "top_rim count should match m vs mm");
+    assert_eq!(top_m.len(), 4, "only the 4 top-ledge rim edges should match");
+
+    let bot_mm = EdgeSelector::BottomRim.select(&stepped_mm);
+    let bot_m = EdgeSelector::BottomRim.select(&stepped_m);
+    assert_eq!(bot_m.len(), bot_mm.len(), "bottom_rim count should match m vs mm");
+
+    // 3. Uppercase coordinate selectors work both via parse_simple and direct CoordGt/CoordLt.
+    let cube = make_box(2.0, 2.0, 2.0, 1);
+    let x_lo = FaceSelector::parse_simple("x>0").unwrap().select(&cube);
+    let x_hi = FaceSelector::parse_simple("X>0").unwrap().select(&cube);
+    assert_eq!(x_hi, x_lo);
+    assert_eq!(x_hi.len(), 1);
+    let y_hi = FaceSelector::parse_simple("Y<0").unwrap().select(&cube);
+    assert_eq!(y_hi, FaceSelector::parse_simple("y<0").unwrap().select(&cube));
+    assert_eq!(
+        FaceSelector::CoordGt { axis: 'X', val: 0.0 }.select(&cube),
+        x_lo
+    );
+    assert_eq!(
+        FaceSelector::CoordLt { axis: 'Y', val: 0.0 }.select(&cube),
+        y_hi
+    );
+}
+
+#[test]
+fn issue_825_importers_share_single_imported_tag_allocation() {
+    use sculta_core::export::export_mesh_bytes;
+    use sculta_core::import::{import_mesh_bytes, read_stl_bytes};
+    use sculta_core::primitives::make_box;
+
+    let cube = make_box(2.0, 2.0, 2.0, 1);
+    for ext in ["obj", "stl", "glb", "gltf", "3mf", "ply", "off", "dae", "amf", "x3d", "wrl", "usda"] {
+        let bytes = export_mesh_bytes(&cube, ext).unwrap_or_else(|e| panic!("export {ext}: {e}"));
+        let mesh = import_mesh_bytes(&bytes, ext).unwrap_or_else(|e| panic!("import {ext}: {e}"));
+        assert!(mesh.faces.len() >= 6, "{ext}: expected multiple faces");
+        let first_ptr = mesh.faces[0].tags[0].as_str().as_ptr();
+        for (i, f) in mesh.faces.iter().enumerate() {
+            assert_eq!(f.tags[0].as_str(), "imported", "{ext} face {i}");
+            assert_eq!(
+                f.tags[0].as_str().as_ptr(),
+                first_ptr,
+                "{ext} face {i} must share the same interned 'imported' tag allocation"
+            );
+        }
+    }
+
+    // Also verify ASCII STL branch shares one tag allocation across all facets.
+    let ascii_stl = b"solid s\n\
+        facet normal 0 0 1\n outer loop\n  vertex 0 0 0\n  vertex 1 0 0\n  vertex 0 1 0\n endloop\nendfacet\n\
+        facet normal 0 0 1\n outer loop\n  vertex 1 0 0\n  vertex 1 1 0\n  vertex 0 1 0\n endloop\nendfacet\n\
+        endsolid s\n";
+    let mesh = read_stl_bytes(ascii_stl).expect("ascii stl");
+    assert_eq!(mesh.faces.len(), 2);
+    assert_eq!(
+        mesh.faces[0].tags[0].as_str().as_ptr(),
+        mesh.faces[1].tags[0].as_str().as_ptr()
+    );
+}

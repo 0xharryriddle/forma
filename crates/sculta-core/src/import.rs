@@ -59,6 +59,7 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
     let mut raw_verts: Vec<Vec3> = Vec::new();
     let mut mesh = PolyMesh::new();
     let mut weld: HashMap<(u64, u64, u64), usize> = HashMap::new();
+    let imported_tag = [crate::mesh::Tag::from("imported")];
 
     let mut face_count = 0;
     let mut lines = text.lines();
@@ -145,7 +146,7 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
                 face_verts.pop();
             }
             if face_verts.len() >= 3 {
-                mesh.add_face(face_verts, 0, Some("imported"));
+                mesh.add_face_with_tags(face_verts, 0, None, &imported_tag);
             }
         }
     }
@@ -178,6 +179,7 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
             }
             let mut mesh = PolyMesh::new();
             let mut weld: HashMap<(u64, u64, u64), usize> = HashMap::with_capacity(n_tris);
+            let imported_tag = [crate::mesh::Tag::from("imported")];
             for i in 0..n_tris {
                 let base = 84 + i * 50 + 12; // skip normal (12 bytes)
                 let mut tri = [0usize; 3];
@@ -210,7 +212,7 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
                         .or_insert_with(|| mesh.add_vert(p));
                 }
                 if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
-                    mesh.add_face(SmallVec::from_slice(&tri), 0, Some("imported"));
+                    mesh.add_face_with_tags(SmallVec::from_slice(&tri), 0, None, &imported_tag);
                 }
             }
             if mesh.faces.is_empty() {
@@ -226,6 +228,7 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
         .map_err(|_| "STL is neither valid binary nor UTF-8 ASCII".to_string())?;
     let mut mesh = PolyMesh::new();
     let mut weld: HashMap<(u64, u64, u64), usize> = HashMap::new();
+    let imported_tag = [crate::mesh::Tag::from("imported")];
     // Defer welding until a complete facet closes. Never borrow vertices
     // from the next facet to complete a truncated triangle.
     let mut facet: Option<SmallVec<[Vec3; 3]>> = None;
@@ -278,7 +281,7 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
                     .or_insert_with(|| mesh.add_vert(p));
             }
             if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
-                mesh.add_face(SmallVec::from_slice(&tri), 0, Some("imported"));
+                mesh.add_face_with_tags(SmallVec::from_slice(&tri), 0, None, &imported_tag);
             }
         } else if facet.is_some()
             && (keyword.eq_ignore_ascii_case("solid") || keyword.eq_ignore_ascii_case("endsolid"))
@@ -2104,6 +2107,7 @@ fn read_gltf_document(
                 }
             }
 
+            let imported_tag = [crate::mesh::Tag::from("imported")];
             if quad_partner.is_empty() {
                 for (i, tri_local) in local_indices.windows(3).step_by(stride).enumerate() {
                     if face_count >= MAX_IMPORT_FACES {
@@ -2127,7 +2131,12 @@ fn read_gltf_document(
                             )
                         };
                         face_count += 1;
-                        let fi = out.add_face(SmallVec::from_slice(&ordered), 0, Some("imported"));
+                        let fi = out.add_face_with_tags(
+                            SmallVec::from_slice(&ordered),
+                            0,
+                            None,
+                            &imported_tag,
+                        );
                         if let Some(slot) = mat_slot {
                             out.faces[fi].mat_id = slot;
                         }
@@ -2197,10 +2206,11 @@ fn read_gltf_document(
                                 ) {
                                     consumed[partner] = true;
                                     face_count += 1;
-                                    let fi = out.add_face(
+                                    let fi = out.add_face_with_tags(
                                         SmallVec::from_slice(&qv),
                                         0,
-                                        Some("imported"),
+                                        None,
+                                        &imported_tag,
                                     );
                                     if let Some(slot) = mat_slot {
                                         out.faces[fi].mat_id = slot;
@@ -2224,7 +2234,12 @@ fn read_gltf_document(
                         }
                     }
                     face_count += 1;
-                    let fi = out.add_face(SmallVec::from_slice(&t0), 0, Some("imported"));
+                    let fi = out.add_face_with_tags(
+                        SmallVec::from_slice(&t0),
+                        0,
+                        None,
+                        &imported_tag,
+                    );
                     if let Some(slot) = mat_slot {
                         out.faces[fi].mat_id = slot;
                     }
@@ -2342,6 +2357,7 @@ pub fn union_glb_parts(parts: Vec<(String, PolyMesh)>) -> Result<PolyMesh, Strin
                 if operands.len() + groups.len() > MAX_OPERANDS {
                     return Err(format!("solid conversion exceeds {MAX_OPERANDS} operands"));
                 }
+                let imported_tag = [crate::mesh::Tag::from("imported")];
                 for group in groups {
                     let mut shell = PolyMesh::new();
                     let mut indices = HashMap::new();
@@ -2356,7 +2372,7 @@ pub fn union_glb_parts(parts: Vec<(String, PolyMesh)>) -> Result<PolyMesh, Strin
                                     .or_insert_with(|| shell.add_vert(mesh.verts[v]))
                             })
                             .collect::<SmallVec<[usize; 4]>>();
-                        let fi = shell.add_face(ring, src.op_id, Some("imported"));
+                        let fi = shell.add_face_with_tags(ring, src.op_id, None, &imported_tag);
                         shell.faces[fi].mat_id = src.mat_id;
                     }
                     if shell.signed_volume() <= 0.0 {

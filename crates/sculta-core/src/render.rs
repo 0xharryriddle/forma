@@ -1411,7 +1411,7 @@ fn render_framebuffer(
                     );
                 } else {
                     let n = t.face_n * flip;
-                    let ndotk = n.dot(key_dir).abs();
+                    let ndotk = n.dot(key_dir).max(0.0);
                     let ndotf = n.dot(fill_dir).max(0.0);
                     let hemi = 0.5 + 0.5 * n.z;
                     let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;
@@ -2493,6 +2493,43 @@ mod camera_tests {
         let png = render_quad_png_bytes(&plate, 256).unwrap();
         assert_eq!(&png[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
         assert!(png.len() > 1500, "quad png too small ({} bytes)", png.len());
+    }
+
+    #[test]
+    fn flat_shading_matches_smooth_key_light_falloff_on_away_faces() {
+        let mut flat = crate::primitives::make_sphere(1.0, 16, 8, 1);
+        flat.materials.push(crate::mesh::Material {
+            name: "w".into(),
+            color: [0.8, 0.8, 0.8, 1.0],
+            ..Default::default()
+        });
+        flat.smooth_angle_deg = Some(0.0);
+
+        let mut smooth = flat.clone();
+        smooth.smooth_angle_deg = Some(180.0);
+
+        let sample_px = |mesh: &PolyMesh, x: usize, y: usize| -> [u8; 3] {
+            render_view_png_bytes(mesh, 512, "front").expect("render sphere");
+            RENDER_POOL.with(|pool| {
+                let fb = pool.borrow();
+                let idx = (y * fb.w + x) * 3;
+                [fb.rgb[idx], fb.rgb[idx + 1], fb.rgb[idx + 2]]
+            })
+        };
+
+        // Lower-left facet faces away from key_dir; upper-right facet faces key_dir.
+        let flat_away = sample_px(&flat, 88, 382);
+        let smooth_away = sample_px(&smooth, 88, 382);
+        let flat_lit = sample_px(&flat, 340, 180);
+
+        assert!(
+            flat_away[0] < flat_lit[0] - 80,
+            "flat away pixel {flat_away:?} should be much darker than key-lit pixel {flat_lit:?}"
+        );
+        assert!(
+            flat_away[0].abs_diff(smooth_away[0]) <= 15,
+            "flat away pixel {flat_away:?} should match smooth away pixel {smooth_away:?} without .abs() brightening"
+        );
     }
 
 }

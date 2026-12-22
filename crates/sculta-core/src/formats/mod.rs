@@ -389,6 +389,7 @@ pub fn read_obj_parts(bytes: &[u8]) -> Result<Vec<(String, PolyMesh)>, String> {
 
     let mut used_names = HashSet::new();
     let mut parts = Vec::with_capacity(parts_raw.len());
+    let imported_tag = [crate::mesh::Tag::from("imported")];
     for (raw_name, faces) in parts_raw {
         let mut mesh = PolyMesh::new();
         let mut weld: HashMap<(u64, u64, u64), usize> = HashMap::new();
@@ -407,7 +408,7 @@ pub fn read_obj_parts(bytes: &[u8]) -> Result<Vec<(String, PolyMesh)>, String> {
                 mapped.pop();
             }
             if mapped.len() >= 3 {
-                mesh.add_face(mapped, 0, Some("imported"));
+                mesh.add_face_with_tags(mapped, 0, None, &imported_tag);
             }
         }
         if !mesh.faces.is_empty() {
@@ -1002,6 +1003,7 @@ struct ThreeMfEmitter<'a> {
     weld: HashMap<(u64, u64, u64), usize>,
     mat_slots: HashMap<(String, u32, usize), u16>,
     face_count: usize,
+    imported_tag: [crate::mesh::Tag; 1],
 }
 
 impl<'a> ThreeMfEmitter<'a> {
@@ -1012,6 +1014,7 @@ impl<'a> ThreeMfEmitter<'a> {
             weld: HashMap::new(),
             mat_slots: HashMap::new(),
             face_count: 0,
+            imported_tag: [crate::mesh::Tag::from("imported")],
         }
     }
 
@@ -1090,9 +1093,12 @@ impl<'a> ThreeMfEmitter<'a> {
             if a == b || b == c || c == a {
                 continue;
             }
-            let fi = self
-                .out
-                .add_face(SmallVec::from_slice(&[a, b, c]), 0, Some("imported"));
+            let fi = self.out.add_face_with_tags(
+                SmallVec::from_slice(&[a, b, c]),
+                0,
+                None,
+                &self.imported_tag,
+            );
             self.face_count += 1;
             let pid = tri.pid.or(obj.pid);
             let pindex = tri.p1.or(obj.pindex);
@@ -1775,6 +1781,7 @@ pub fn read_ply_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
 
     let mut mesh = PolyMesh::new();
     let mut weld: HashMap<(u64, u64, u64), usize> = HashMap::new();
+    let imported_tag = [crate::mesh::Tag::from("imported")];
     for (ring, fcol) in raw_faces {
         let mut mapped: SmallVec<[usize; 4]> = SmallVec::new();
         let mut corner_cols: Vec<[f32; 4]> = Vec::new();
@@ -1799,7 +1806,7 @@ pub fn read_ply_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
             }
         }
         if mapped.len() >= 3 {
-            let fi = mesh.add_face(mapped, 0, Some("imported"));
+            let fi = mesh.add_face_with_tags(mapped, 0, None, &imported_tag);
             if corner_cols.len() == mesh.faces[fi].verts.len() {
                 mesh.faces[fi].colors = corner_cols;
             }
@@ -2099,6 +2106,7 @@ pub fn read_off_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
 
     let mut mesh = PolyMesh::new();
     let mut weld: HashMap<(u64, u64, u64), usize> = HashMap::new();
+    let imported_tag = [crate::mesh::Tag::from("imported")];
     for _ in 0..num_faces {
         let line = lines.next().ok_or("truncated OFF face list")?;
         let toks: Vec<&str> = line.split_whitespace().collect();
@@ -2145,7 +2153,7 @@ pub fn read_off_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
             }
         }
         if mapped.len() >= 3 {
-            let fi = mesh.add_face(mapped, 0, Some("imported"));
+            let fi = mesh.add_face_with_tags(mapped, 0, None, &imported_tag);
             if corner_cols.len() == mesh.faces[fi].verts.len() {
                 mesh.faces[fi].colors = corner_cols;
             }
