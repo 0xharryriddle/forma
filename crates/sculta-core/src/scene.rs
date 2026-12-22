@@ -804,6 +804,78 @@ impl Scene {
         crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
     }
 
+    /// Render a named view with explicit [`crate::render::RenderMode`] to a PNG file.
+    pub fn render_preview_view_with_mode(
+        &self,
+        path: &Path,
+        part_opt: Option<&str>,
+        size: usize,
+        view: &str,
+        mode: crate::render::RenderMode,
+    ) -> Result<(), SceneError> {
+        let mesh = self.merged_mesh(part_opt)?;
+        let opts = crate::render::PreviewOptions {
+            mode,
+            unit_label: Some(self.unit.symbol()),
+            ..Default::default()
+        };
+        crate::render::render_view_png_file_with_options(&mesh, path, size, view, opts)
+            .map_err(SceneError::OpFailed)
+    }
+
+    /// Render a named view of ALL named parts with explicit [`crate::render::RenderMode`] to a PNG file.
+    pub fn render_preview_scene_view_with_mode(
+        &self,
+        path: &Path,
+        size: usize,
+        view: &str,
+        mode: crate::render::RenderMode,
+    ) -> Result<(), SceneError> {
+        let mesh = self.merged_scene_mesh()?;
+        let opts = crate::render::PreviewOptions {
+            mode,
+            unit_label: Some(self.unit.symbol()),
+            ..Default::default()
+        };
+        crate::render::render_view_png_file_with_options(&mesh, path, size, view, opts)
+            .map_err(SceneError::OpFailed)
+    }
+
+    /// Render a named view with explicit [`crate::render::RenderMode`] to PNG bytes.
+    pub fn render_preview_view_bytes_with_mode(
+        &self,
+        part_opt: Option<&str>,
+        size: usize,
+        view: &str,
+        mode: crate::render::RenderMode,
+    ) -> Result<Vec<u8>, SceneError> {
+        let mesh = self.merged_mesh(part_opt)?;
+        let opts = crate::render::PreviewOptions {
+            mode,
+            unit_label: Some(self.unit.symbol()),
+            ..Default::default()
+        };
+        crate::render::render_view_png_with_options(&mesh, size, view, opts)
+            .map_err(SceneError::OpFailed)
+    }
+
+    /// Render a named view of ALL named parts with explicit [`crate::render::RenderMode`] to PNG bytes.
+    pub fn render_preview_scene_view_bytes_with_mode(
+        &self,
+        size: usize,
+        view: &str,
+        mode: crate::render::RenderMode,
+    ) -> Result<Vec<u8>, SceneError> {
+        let mesh = self.merged_scene_mesh()?;
+        let opts = crate::render::PreviewOptions {
+            mode,
+            unit_label: Some(self.unit.symbol()),
+            ..Default::default()
+        };
+        crate::render::render_view_png_with_options(&mesh, size, view, opts)
+            .map_err(SceneError::OpFailed)
+    }
+
     /// Render a named view (`quad|front|back|right|left|top|iso`) of a single part (or last modified part) to PNG bytes.
     pub fn render_preview_view_bytes(
         &self,

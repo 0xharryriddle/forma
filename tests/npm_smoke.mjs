@@ -181,7 +181,10 @@ section(flange, 0.0)
   assert.throws(() => s.exportSceneBytes("blend"), (error) => {
     const [message, supported] = error.message.split("(supported: ");
     assert.match(message, /unsupported scene export extension '\.blend'/);
-    assert.equal(supported, ".glb, .obj, .stl, .3mf, .step, .stp, .png, .svg). Closest supported format is .glb.");
+    assert.equal(
+      supported,
+      ".glb, .gltf, .obj, .stl, .3mf, .ply, .off, .usda, .usdz, .dae, .amf, .x3d, .wrl, .vox, .dxf, .step, .stp, .png, .svg). Closest supported format is .glb."
+    );
     return true;
   });
   assert.ok(s.tx("rollback", "v1").includes("parts=1"));
@@ -1094,8 +1097,8 @@ section(flange, 0.0)
   const argResps = await runArgMcp(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs")]);
   const argTexts = argResps.slice(2, 6).map((r) => [r.result.isError, r.result.content[0].text]);
   assert.deepEqual(argTexts, [
-    [true, "ERR: export: unknown argument 'camera' (valid: part, path, paths, scene, size, view)"],
-    [true, "ERR: eval: unknown argument 'stirct' (valid: code, out, part, scene, size, strict, view)"],
+    [true, "ERR: export: unknown argument 'camera' (valid: mode, part, path, paths, scene, size, view)"],
+    [true, "ERR: eval: unknown argument 'stirct' (valid: code, mode, out, part, scene, size, strict, view)"],
     [true, "ERR: inspect: unknown argument 'lnit' (valid: lint, part, topic)"],
     [true, "ERR: tx: unknown argument 'name' (valid: action, tag)"],
   ]);

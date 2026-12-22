@@ -27,7 +27,7 @@ pub(crate) fn write_stdout_line(line: &str) -> bool {
 }
 
 const SCRIPT_OPTIONS: &str = "[--dialect|-d pipe|compact] [--unit|-u UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir|--fs-root DIR] [--json] [--critique] [--profile general|mechanical|print] [--raw-box] [--contact-tolerance LEN] [--report-disjoint] [--scene] [--pivot origin|center|base] [--smooth DEG]";
-const PREVIEW_OPTIONS: &str = "[--size PX] [--view quad|front|back|right|left|top|iso]";
+const PREVIEW_OPTIONS: &str = "[--size PX] [--view quad|front|back|right|left|top|iso] [--mode shaded|section|wire|scale]";
 
 fn command_usage(cmd: &str) -> Option<String> {
     let options = match cmd {
@@ -41,7 +41,7 @@ fn command_usage(cmd: &str) -> Option<String> {
             "{SCRIPT_OPTIONS} (--out|-o|--draw) SVG [--render PNG] {PREVIEW_OPTIONS} [file|-]"
         ),
         "inspect" => "[--unit|-u m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|gltf|obj|stl|3mf|ply|off|usda|usdz|dae|amf|x3d|wrl|fbx|vox|dxf|svg)>".into(),
-        "convert" => "[--from FMT] [--to FMT] [--dialect|-d pipe|compact] [--from-unit UNIT] [--to-unit|--unit|-u UNIT] [--from-up auto|y|z] [--to-up auto|y|z] [--merge] [--ascii|--binary] [--extrude DEPTH] [--section Z] [--voxel-res N] [--pivot origin|center|base] [--smooth DEG] [--size PX] [--view quad|front|back|right|left|top|iso] [--json] [--out|-o FILE]... <input> [output]".into(),
+        "convert" => "[--from FMT] [--to FMT] [--dialect|-d pipe|compact] [--from-unit UNIT] [--to-unit|--unit|-u UNIT] [--from-up auto|y|z] [--to-up auto|y|z] [--merge] [--repair] [--ascii|--binary] [--extrude DEPTH] [--section Z] [--voxel-res N] [--pivot origin|center|base] [--smooth DEG] [--size PX] [--view quad|front|back|right|left|top|iso] [--json] [--out|-o FILE]... <input> [output]".into(),
         "spec" => "[--dialect|-d pipe|compact] [--topic|-t TOPIC | TOPIC] [--gbnf]".into(),
         "version" => return Some("sculta version | sculta --version | sculta -V".into()),
         _ => return None,
@@ -68,6 +68,7 @@ fn print_help() {
            --out, -o FILE        Write a mesh or PNG. Repeat or separate paths with commas for eval and lint.\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
+           --mode MODE           Preview mode: shaded|section|wire|scale (default: shaded)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
                                  and ortho_height or fov_y_degrees)\n\
@@ -86,7 +87,7 @@ fn print_help() {
            sculta eval --scene --out scene.glb --render preview.png scene.sculta\n\
            sculta convert part.3mf part.glb\n\
            sculta convert --from-unit in --to-unit mm --from-up y model.obj -o model.stl,preview.png\n\
-           sculta spec --topic deform     # also: curves, uv, remesh, scene\n\
+           sculta spec --topic deform     # also: curves, uv, remesh, scene, stdlib\n\
          \n\
          EXIT CODES:\n\
            0  Success\n\
@@ -460,6 +461,7 @@ fn main() {
     let mut draw_path: Option<PathBuf> = None;
     let mut render_size: usize = 512;
     let mut render_view: String = "quad".into();
+    let mut render_mode = sculta_core::RenderMode::Shaded;
     let mut camera_path = None;
     let mut preset_option = false;
     let mut in_file: Option<String> = None;
@@ -568,6 +570,18 @@ fn main() {
                     process::exit(2);
                 }
                 render_view = args[i + 1].clone();
+                i += 2;
+            }
+            "--mode" => {
+                preset_option = true;
+                if option_value(&args, i).is_none() {
+                    eprintln!("ERR: --mode requires value (shaded|section|wire|scale)");
+                    process::exit(2);
+                }
+                render_mode = sculta_core::RenderMode::parse(&args[i + 1]).unwrap_or_else(|e| {
+                    eprintln!("ERR: {e}");
+                    process::exit(2);
+                });
                 i += 2;
             }
             "--strict" => {
@@ -783,9 +797,20 @@ fn main() {
                     let res = if let Some(ref path) = camera_path {
                         camera::render(&scene, export_scene, path, out)
                     } else if export_scene {
-                        scene.render_preview_scene_view(out, render_size, &render_view)
+                        scene.render_preview_scene_view_with_mode(
+                            out,
+                            render_size,
+                            &render_view,
+                            render_mode,
+                        )
                     } else {
-                        scene.render_preview_view(out, None, render_size, &render_view)
+                        scene.render_preview_view_with_mode(
+                            out,
+                            None,
+                            render_size,
+                            &render_view,
+                            render_mode,
+                        )
                     };
                     if let Err(e) = res {
                         fail_output(format!("render failed: {e}"));
