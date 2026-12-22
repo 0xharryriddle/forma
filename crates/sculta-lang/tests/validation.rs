@@ -1184,3 +1184,27 @@ fn box_errors_state_the_exclusive_dimension_minimum() {
         );
     }
 }
+
+#[test]
+fn pipe_line_continuations_accept_lf_and_crlf_and_track_lines() {
+    let lf = "p = box(1, 1, 1) \\\n  | bevel(vertical, 0.1)\n";
+    let crlf = "p = box(1, 1, 1) \\\r\n  | bevel(vertical, 0.1)\r\n";
+
+    let mut s_lf = Scene::new();
+    s_lf.strict_manifold = true;
+    eval_script(&mut s_lf, Dialect::Pipe, lf).expect("LF line continuation");
+    let m_lf = s_lf.get_part("p").expect("LF part present");
+
+    let mut s_crlf = Scene::new();
+    s_crlf.strict_manifold = true;
+    eval_script(&mut s_crlf, Dialect::Pipe, crlf).expect("CRLF line continuation");
+    let m_crlf = s_crlf.get_part("p").expect("CRLF part present");
+
+    assert_eq!(m_lf.verts.len(), m_crlf.verts.len());
+    assert_eq!(m_lf.faces.len(), m_crlf.faces.len());
+
+    let err_lf = pipe_err("p = box(1, 1, 1) \\\n  | nope()");
+    let err_crlf = pipe_err("p = box(1, 1, 1) \\\r\n  | nope()");
+    assert!(err_lf.contains("line 2:"), "{err_lf}");
+    assert!(err_crlf.contains("line 2:"), "{err_crlf}");
+}
