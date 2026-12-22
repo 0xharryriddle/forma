@@ -248,6 +248,41 @@ section(flange, 0.0)
   const edgeObs = await evalEdgePipe(flangeCode, { wasm: wasmModule, strict: true });
   assert.equal(edgeObs.ok, true);
   assert.ok(edgeObs.text.includes("WT=ok") && edgeObs.text.includes("NM=0"), edgeObs.text);
+
+  // Unsigned wasm32 pointers (> 2 GiB return as negative i32 in JS) must be decoded with >>> 0 (#816).
+  {
+    const { ScultaEngine } = await import("../lib/edge.mjs");
+    const highPtr = 0x8000_0010 | 0; // -2147483632 signed, 2147483664 unsigned
+    let deallocPtr = null;
+    const fakeInstance = {
+      exports: {
+        memory: new WebAssembly.Memory({ initial: 1 }),
+        sculta_boolean_nudge_policy_version: () => 2,
+        sculta_session_new: () => 1,
+        sculta_alloc: () => highPtr,
+        sculta_dealloc: (p) => { deallocPtr = p; },
+        sculta_result_ptr: () => highPtr,
+        sculta_result_len: () => 0,
+        sculta_result_is_err: () => 0,
+      },
+    };
+    const fakeEngine = new ScultaEngine(fakeInstance);
+    let seenPtr = null;
+    fakeEngine._withBytes(new Uint8Array(0), (p) => { seenPtr = p; });
+    assert.equal(seenPtr, 0x8000_0010, "_withBytes must pass unsigned ptr > 2 GiB");
+    assert.equal(deallocPtr, 0x8000_0010, "_withBytes must dealloc unsigned ptr > 2 GiB");
+    // With signed i32, V8 reports "Start offset -2147483632 ..."; with >>> 0 it sees unsigned +2147483664.
+    assert.throws(
+      () => fakeEngine._readResultBytes(),
+      (err) => err instanceof RangeError && !err.message.includes("-")
+    );
+    fakeInstance.exports.sculta_result_ptr = () => 0;
+    fakeInstance.exports.sculta_result_len = () => (0x8000_0004 | 0);
+    assert.throws(
+      () => fakeEngine._readResultBytes(),
+      (err) => err instanceof RangeError && err.message.includes("2147483652") && !err.message.includes("-")
+    );
+  }
   const edgeGlb = await exportEdgeMesh(flangeCode, "glb", { wasm: wasmModule, strict: true });
   assert.ok(edgeGlb instanceof Uint8Array && edgeGlb.length > 500, "edge GLB non-empty");
   const edgePng = await renderEdgePng(flangeCode, 128, { wasm: wasmModule, strict: true });
